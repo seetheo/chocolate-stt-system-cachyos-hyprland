@@ -23,24 +23,30 @@ VERIFICATION_MODEL_PATH = "model/base"
 # =================================================
 
 def ensure_dir(directory):
-    if not os.path.exists(directory):
-        os.makedirs(directory)
+    os.makedirs(directory, exist_ok=True)
 
 def get_existing_csv_count(csv_file):
     if not os.path.exists(csv_file):
         return 0
-    with open(csv_file, 'r') as f:
+    with open(csv_file, 'r', encoding='utf-8') as f:
         return sum(1 for _ in f) - 1
 
 def load_progress():
     if os.path.exists(PROGRESS_FILE):
-        with open(PROGRESS_FILE, 'r') as f:
-            return json.load(f)
+        try:
+            with open(PROGRESS_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except (json.JSONDecodeError, IOError) as e:
+            print(f"{Fore.YELLOW}⚠️  Could not load progress: {e}{Style.RESET_ALL}")
+            return {"rep": 0, "line": 0}
     return {"rep": 0, "line": 0}
 
 def save_progress(rep, line):
-    with open(PROGRESS_FILE, 'w') as f:
-        json.dump({"rep": rep, "line": line}, f)
+    try:
+        with open(PROGRESS_FILE, 'w', encoding='utf-8') as f:
+            json.dump({"rep": rep, "line": line}, f)
+    except IOError as e:
+        print(f"{Fore.YELLOW}⚠️  Could not save progress: {e}{Style.RESET_ALL}")
 
 def split_sentences(text):
     sentences = re.split(r'(?<=[.!?])\s+', text)
@@ -48,31 +54,44 @@ def split_sentences(text):
 
 def record_audio(filename):
     p = pyaudio.PyAudio()
-    stream = p.open(format=pyaudio.paInt16,
-                    channels=1,
-                    rate=16000,
-                    input=True,
-                    frames_per_buffer=1024)
+    stream = None
+    try:
+        stream = p.open(format=pyaudio.paInt16,
+                        channels=1,
+                        rate=16000,
+                        input=True,
+                        frames_per_buffer=1024)
 
-    print(f"{Fore.RED}[🔴 RECORDING]{Style.RESET_ALL} {MAX_RECORDING_SECONDS}sec ", end="", flush=True)
-    
-    frames = []
-    for i in range(0, int(16000 / 1024 * MAX_RECORDING_SECONDS)):
-        data = stream.read(1024)
-        frames.append(data)
-        if i % 10 == 0: print(".", end="", flush=True)
-            
-    print(" [DONE]")
-    stream.stop_stream()
-    stream.close()
-    p.terminate()
+        print(f"{Fore.RED}[🔴 RECORDING]{Style.RESET_ALL} {MAX_RECORDING_SECONDS}sec ", end="", flush=True)
+        
+        frames = []
+        for i in range(0, int(16000 / 1024 * MAX_RECORDING_SECONDS)):
+            data = stream.read(1024)
+            frames.append(data)
+            if i % 10 == 0: print(".", end="", flush=True)
+                
+        print(" [DONE]")
+        
+    except Exception as e:
+        print(f"\n{Fore.RED}❌ Recording error: {e}{Style.RESET_ALL}")
+        raise
+    finally:
+        if stream:
+            stream.stop_stream()
+            stream.close()
+        p.terminate()
 
-    wf = wave.open(os.path.join(AUDIO_DIR, filename), 'wb')
-    wf.setnchannels(1)
-    wf.setsampwidth(p.get_sample_size(pyaudio.paInt16))
-    wf.setframerate(16000)
-    wf.writeframes(b''.join(frames))
-    wf.close()
+    # Write audio file
+    try:
+        wf = wave.open(os.path.join(AUDIO_DIR, filename), 'wb')
+        wf.setnchannels(1)
+        wf.setsampwidth(p.get_sample_size(pyaudio.paInt16))
+        wf.setframerate(16000)
+        wf.writeframes(b''.join(frames))
+        wf.close()
+    except Exception as e:
+        print(f"\n{Fore.RED}❌ Could not save audio file: {e}{Style.RESET_ALL}")
+        raise
 
 def verify_audio(filepath):
     if not os.path.exists(VERIFICATION_MODEL_PATH):
@@ -83,6 +102,7 @@ def verify_audio(filepath):
         wf = wave.open(filepath, "rb")
         
         if wf.getnchannels() != 1 or wf.getsampwidth() != 2 or wf.getframerate() != 16000:
+            wf.close()
             return None
 
         rec = vosk.KaldiRecognizer(model, wf.getframerate())
@@ -100,7 +120,17 @@ def verify_audio(filepath):
         wf.close()
         return recognized_text.lower()
         
-    except Exception:
+    except OSError as e:
+        # File I/O errors
+        print(f"{Fore.YELLOW}⚠️  Verification error (file): {e}{Style.RESET_ALL}")
+        return None
+    except json.JSONDecodeError as e:
+        # Vosk result parsing errors
+        print(f"{Fore.YELLOW}⚠️  Verification error (parsing): {e}{Style.RESET_ALL}")
+        return None
+    except Exception as e:
+        # Other errors (model loading, recognition, etc.)
+        print(f"{Fore.YELLOW}⚠️  Verification failed: {e}{Style.RESET_ALL}")
         return None
 
 def main():
@@ -110,7 +140,7 @@ def main():
         print(f"{Fore.RED}❌ '{INPUT_TEXT_FILE}' not found.{Style.RESET_ALL}")
         sys.exit(1)
         
-    with open(INPUT_TEXT_FILE, 'r') as f:
+    with open(INPUT_TEXT_FILE, 'r', encoding='utf-8') as f:
         raw_text = f.read()
     
     sentences = split_sentences(raw_text)
@@ -121,7 +151,7 @@ def main():
     print(f"📊 {Fore.BLUE}History:{Style.RESET_ALL} {previous_total} lines recorded previously.\n")
     
     file_exists = os.path.isfile(CSV_FILE)
-    csv_file = open(CSV_FILE, 'a', newline='')
+    csv_file = open(CSV_FILE, 'a', newline='', encoding='utf-8')
     writer = csv.writer(csv_file)
     if not file_exists:
         writer.writerow(['wav_filename', 'wav_filesize', 'wav_duration', 'transcript'])
@@ -152,7 +182,16 @@ def main():
                 filename = f"r{rep+1}_l{i+1:05d}.wav"
                 filepath = os.path.join(AUDIO_DIR, filename)
                 
-                record_audio(filename)
+                try:
+                    record_audio(filename)
+                except Exception as e:
+                    print(f"{Fore.RED}❌ Recording failed for sentence {i+1}: {e}{Style.RESET_ALL}")
+                    confirm = input("Try again? [Y/n]: ")
+                    if confirm.lower() == 'n':
+                        continue
+                    else:
+                        # Retry
+                        record_audio(filename)
                 
                 heard = verify_audio(filepath)
                 if heard:
