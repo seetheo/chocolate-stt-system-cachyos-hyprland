@@ -1,7 +1,8 @@
 #  (The Professional Recorder)
 import os
 import wave
-import pyaudio
+import sounddevice as sd
+import numpy as np
 import csv
 import json
 import sys
@@ -53,41 +54,36 @@ def split_sentences(text):
     return [s.strip() for s in sentences if s.strip()]
 
 def record_audio(filename):
-    p = pyaudio.PyAudio()
-    stream = None
+    print(f"{Fore.RED}[🔴 RECORDING]{Style.RESET_ALL} {MAX_RECORDING_SECONDS}sec ", end="", flush=True)
+    
+    frames = []
+    
+    def callback(indata, frames_out, time_info, status):
+        if status:
+            print(f"Stream status: {status}", file=sys.stderr)
+        frames.append(indata.copy())
+    
     try:
-        stream = p.open(format=pyaudio.paInt16,
-                        channels=1,
-                        rate=16000,
-                        input=True,
-                        frames_per_buffer=1024)
-
-        print(f"{Fore.RED}[🔴 RECORDING]{Style.RESET_ALL} {MAX_RECORDING_SECONDS}sec ", end="", flush=True)
+        # Record audio using sounddevice
+        with sd.InputStream(samplerate=16000, channels=1, dtype='int16',
+                             blocksize=1024, callback=callback):
+            sd.sleep(int(MAX_RECORDING_SECONDS * 1000))  # Record for specified seconds
         
-        frames = []
-        for i in range(0, int(16000 / 1024 * MAX_RECORDING_SECONDS)):
-            data = stream.read(1024)
-            frames.append(data)
-            if i % 10 == 0: print(".", end="", flush=True)
-                
         print(" [DONE]")
         
     except Exception as e:
         print(f"\n{Fore.RED}❌ Recording error: {e}{Style.RESET_ALL}")
         raise
-    finally:
-        if stream:
-            stream.stop_stream()
-            stream.close()
-        p.terminate()
 
     # Write audio file
     try:
         wf = wave.open(os.path.join(AUDIO_DIR, filename), 'wb')
         wf.setnchannels(1)
-        wf.setsampwidth(p.get_sample_size(pyaudio.paInt16))
+        wf.setsampwidth(2)  # 16-bit audio = 2 bytes
         wf.setframerate(16000)
-        wf.writeframes(b''.join(frames))
+        # Concatenate all frames and write
+        audio_data = b''.join([frame.tobytes() for frame in frames])
+        wf.writeframes(audio_data)
         wf.close()
     except Exception as e:
         print(f"\n{Fore.RED}❌ Could not save audio file: {e}{Style.RESET_ALL}")

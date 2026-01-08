@@ -44,6 +44,7 @@ dependencies = [
     "deepmultilingualpunctuation>=1.0.0",
     "colorama>=0.4.6",
     "sounddevice>=0.4.6",
+    "numpy>=1.20.0",
     # Note: pyaudio is an alternative to sounddevice
     # Users can install it separately if preferred:
     # uv pip install pyaudio (may require system audio libraries)
